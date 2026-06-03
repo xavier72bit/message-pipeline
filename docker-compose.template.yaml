@@ -1,0 +1,28 @@
+services:
+  message_pipeline:
+    image: <YOUR_IMAGE_URL>:<XXXX>
+    environment:
+        - MP_CONFIG_LARKBOT_URL=https://open.feishu.cn/open-apis/bot/v2/hook/<XXXXXXXX>
+        - MP_CONFIG_LARKBOT_SEC=<XXXXXXXX>
+        - MP_CONFIG_ERROR_LOG_CARD_TEMPLATE_ID=<XXXXXX>
+        - MP_CONFIG_ERROR_LOG_CARD_TEMPLATE_VERSION=<XXXXXXXX>
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    container_name: message-pipeline
+    ports:
+      - 8818:8818
+    deploy:
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 10
+        window: 120s
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1024M
+        reservations:
+          cpus: '0.5'
+          memory: 512M

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>MessagePipeline 控制台</title>
+    <link rel="stylesheet" href="/static/css/codemirror-5.65.13.css">
+    <link rel="stylesheet" href="/static/css/codemirror-5.65.13-theme-dracula.css">
+    <style>
+        :root { --primary-color: #3498db; --bg-color: #f0f2f5; --card-bg: #ffffff; }
+        body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background-color: var(--bg-color); height: 100vh; overflow: hidden; }
+        .layout { display: flex; height: 100vh; padding: 15px; box-sizing: border-box; gap: 15px; }
+
+        /* 左侧状态栏 */
+        .sidebar { width: 320px; display: flex; flex-direction: column; gap: 15px; flex-shrink: 0; }
+        .card { background: var(--card-bg); padding: 15px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .card h2 { font-size: 16px; margin: 0 0 15px 0; color: #444; border-left: 4px solid var(--primary-color); padding-left: 10px; }
+
+        .highlight-match {
+            background-color: #d4edda !important; /* 浅绿 */
+            border-color: #28a745 !important;
+            transition: all 0.2s;
+        }
+        .highlight-mismatch {
+            background-color: #f8d7da !important; /* 浅红 */
+            border-color: #dc3545 !important;
+            transition: all 0.2s;
+        }
+
+        .stat-group { display: grid; grid-template-columns: 1fr; gap: 10px; }
+        .stat-item { background: #f8f9fa; padding: 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; border: 1px solid #eee; }
+        .stat-label { font-size: 13px; color: #666; }
+        .stat-value { font-weight: bold; font-family: monospace; color: #2c3e50; font-size: 16px; }
+
+        /* 刷新控制 */
+        .refresh-ctrl { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 10px; }
+        select { padding: 2px 5px; border-radius: 4px; border: 1px solid #ccc; }
+
+        /* 右侧编辑器区 */
+        .main-content { flex-grow: 1; display: flex; flex-direction: column; gap: 15px; overflow-y: auto; padding-right: 5px; }
+        .editor-section { display: flex; flex-direction: column; flex: 1; min-height: 300px; }
+        .editor-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .editor-header h3 { font-size: 14px; margin: 0; color: #555; }
+
+        .CodeMirror { flex: 1; border-radius: 6px; font-size: 13px; box-shadow: inset 0 2px 4px rgba(0,0,0,0.1); }
+        .save-btn { background: var(--primary-color); color: white; border: none; padding: 6px 15px; border-radius: 4px; cursor: pointer; transition: 0.2s; }
+        .save-btn:hover { opacity: 0.8; }
+
+        #alert-box { position: fixed; top: 20px; right: 20px; padding: 12px 20px; border-radius: 6px; color: white; z-index: 1000; display: none; box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+        .success { background: #27ae60; }
+        .error { background: #e74c3c; }
+    </style>
+</head>
+<body>
+    <div id="alert-box"></div>
+    <div class="layout">
+        <div class="sidebar">
+            <div class="card">
+                <h2>实时指标</h2>
+                <div class="stat-group" id="stats-container">
+                    <div class="stat-item">
+                        <span class="stat-label">Queue 积压</span>
+                        <span class="stat-value" id="val-qsize">0</span>
+                    </div>
+                    <div class="stat-item" style="border-left: 3px solid #3498db;">
+                        <span class="stat-label">In 总计</span>
+                        <span class="stat-value" id="val-in">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">In 成功</span>
+                        <span class="stat-value" id="val-in-succ" style="color: #00bb00">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">In 过滤</span>
+                        <span class="stat-value" id="val-in-filtered" style="color: #ff8713">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">In 丢弃</span>
+                        <span class="stat-value" id="val-in-drop">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">In 失败</span>
+                        <span class="stat-value" id="val-in-err" style="color: #ff2f3e">0</span>
+                    </div>
+                    <div class="stat-item" style="border-left: 3px solid #e67e22; margin-top: 10px;">
+                        <span class="stat-label">Out 总计</span>
+                        <span class="stat-value" id="val-out">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">Out 成功</span>
+                        <span class="stat-value" id="val-out-succ" style="color: #00bb00">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">Out 过滤</span>
+                        <span class="stat-value" id="val-out-filtered" style="color: #ff8713">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">Out 失败</span>
+                        <span class="stat-value" id="val-out-err" style="color: #ff2f3e">0</span>
+                    </div>
+                </div>
+
+                <div class="refresh-ctrl">
+                    <input type="checkbox" id="auto-refresh" checked>
+                    <label for="auto-refresh">自动刷新</label>
+                    <select id="refresh-interval">
+                        <option value="1000">1s</option>
+                        <option value="3000" selected>3s</option>
+                        <option value="5000">5s</option>
+                        <option value="10000">10s</option>
+                    </select>
+                </div>
+            </div>
+            <div class="card" style="font-size: 12px; color: #888;">
+                <strong>提示:</strong> 编辑器支持 Python 语法，使用 <code>Tab</code> 键自动缩进。保存后立即生效。
+            </div>
+        </div>
+
+        <div class="main-content">
+            <div class="card editor-section">
+                <div class="editor-header">
+                    <h3>Input 过滤函数</h3>
+                    <button class="save-btn" onclick="updateFilter('input')">保存配置</button>
+                </div>
+                <textarea id="input_src">__INPUT_SRC__</textarea>
+            </div>
+
+            <div class="card editor-section">
+                <div class="editor-header">
+                    <h3>Output 过滤函数</h3>
+                    <button class="save-btn" onclick="updateFilter('output')">保存配置</button>
+                </div>
+                <textarea id="output_src">__OUTPUT_SRC__</textarea>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/codemirror-5.65.13.js"></script>
+    <script src="/static/js/code-mirror-5.65.13-python.js"></script>
+
+    <script>
+        // --- 数值对比高亮逻辑 ---
+        const inSuccEl = document.getElementById('val-in-succ');
+        const outTotalEl = document.getElementById('val-out');
+
+        // 获取 stat-item 容器的辅助函数
+        const getContainer = (el) => el.closest('.stat-item');
+
+        if (inSuccEl && outTotalEl) {
+            const inSuccContainer = getContainer(inSuccEl);
+            const outTotalContainer = getContainer(outTotalEl);
+
+            inSuccContainer.addEventListener('mouseenter', () => {
+                const inSuccVal = parseInt(inSuccEl.innerText) || 0;
+                const outTotalVal = parseInt(outTotalEl.innerText) || 0;
+
+                if (inSuccVal === outTotalVal) {
+                    inSuccContainer.classList.add('highlight-match')
+                    outTotalContainer.classList.add('highlight-match');
+                } else {
+                    inSuccContainer.classList.add('highlight-mismatch');
+                    outTotalContainer.classList.add('highlight-mismatch');
+                }
+            });
+
+            inSuccContainer.addEventListener('mouseleave', () => {
+                inSuccContainer.classList.remove('highlight-match', 'highlight-mismatch');
+                outTotalContainer.classList.remove('highlight-match', 'highlight-mismatch');
+            });
+        }
+    </script>
+
+    <script>
+        const editorConfig = {
+            mode: "python", theme: "dracula", lineNumbers: true,
+            indentUnit: 4, tabSize: 4, extraKeys: { "Tab": (cm) => cm.replaceSelection("    ", "end") }
+        };
+
+        const editorInput = CodeMirror.fromTextArea(document.getElementById("input_src"), editorConfig);
+        const editorOutput = CodeMirror.fromTextArea(document.getElementById("output_src"), editorConfig);
+
+        // 消息提醒
+        function notify(msg, type='success') {
+            const box = document.getElementById('alert-box');
+            box.innerText = msg;
+            box.className = type;
+            box.style.display = 'block';
+            setTimeout(() => box.style.display = 'none', 3000);
+        }
+
+        // 异步更新数据
+        async function fetchStats() {
+            if (!document.getElementById('auto-refresh').checked) return;
+            try {
+                const resp = await fetch('/admin/api/stats');
+                const data = await resp.json();
+                for (const key in data) {
+                    const el = document.getElementById('val-' + key.replace(/_/g, '-'));
+                    if (el) el.innerText = data[key];
+                }
+            } catch (e) { console.error("Update stats failed", e); }
+        }
+
+        async function updateFilter(type) {
+            const srcCode = type === 'input' ? editorInput.getValue() : editorOutput.getValue();
+            try {
+                const response = await fetch('/admin/api/filter/' + type, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ src: srcCode })
+                });
+                if (response.ok) notify(type.toUpperCase() + ' Filter 更新成功');
+                else {
+                    const err = await response.json();
+                    notify('更新失败: ' + err.detail, 'error');
+                }
+            } catch (e) { notify('网络错误', 'error'); }
+        }
+
+        // 定时器逻辑
+        let timer = setInterval(fetchStats, 3000);
+        document.getElementById('refresh-interval').onchange = (e) => {
+            clearInterval(timer);
+            timer = setInterval(fetchStats, parseInt(e.target.value));
+        };
+
+        fetchStats(); // 初始化加载
+    </script>
+</body>
+</html>
